@@ -1,8 +1,13 @@
 import json
+import os
 import time
 from datetime import date
 from enum import Enum
+from dotenv import load_dotenv
+from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError, model_validator
+
+load_dotenv()
 
 
 # 1. CONTRATO DE DATOS
@@ -54,25 +59,39 @@ Texto de la factura:
 {texto_factura}"""
 
 
-# 3. LLAMADA AL MODELO (simulada): en el punto 3 la reemplazamos por OpenAI
+# 3. LLAMADA AL MODELO (real): librería de OpenAI apuntando a la API de Groq
+
+MODELO = "openai/gpt-oss-20b"
+URL_GROQ = "https://api.groq.com/openai/v1"
+_cliente = None
+
+
+def obtener_cliente() -> OpenAI:
+    global _cliente
+    if _cliente is None:
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise SystemExit("Falta GROQ_API_KEY. Copiá .env.example como .env y completá tu clave.")
+        _cliente = OpenAI(api_key=api_key, base_url=URL_GROQ, max_retries=0, timeout=60)
+    return _cliente
+
 
 def llamar_modelo(prompt: str) -> tuple[str, dict]:
-    texto = json.dumps({
-        "fecha": "2026-11-05",
-        "tipo_comprobante": "001",
-        "punto_venta": 3,
-        "numero": 4521,
-        "cuit_emisor": "30712345671",
-        "neto_gravado": 100000.00,
-        "iva": 21000.00,
-        "percepciones": 0,
-        "total": 121000.00,
-    })
-    uso = {"tokens_entrada": 120, "tokens_salida": 40}  # en la API real salen del campo usage
+    respuesta = obtener_cliente().chat.completions.create(
+        model=MODELO,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0,
+        response_format={"type": "json_object"},
+    )
+    texto = respuesta.choices[0].message.content or ""
+    uso = {
+        "tokens_entrada": respuesta.usage.prompt_tokens,
+        "tokens_salida": respuesta.usage.completion_tokens,
+    }
     return texto, uso
 
 
-# 4. MEDICIÓN: precios del modelo en USD por 1M de tokens (se completan en el punto 4)
+# 4. MEDICIÓN: precios del modelo en USD por 1M de tokens (se completan en el puntito 4)
 
 PRECIO_ENTRADA = 0.0
 PRECIO_SALIDA = 0.0
@@ -85,7 +104,7 @@ def motor(entrada: Entrada) -> dict:
     costo = (uso["tokens_entrada"] / 1_000_000 * PRECIO_ENTRADA
              + uso["tokens_salida"] / 1_000_000 * PRECIO_SALIDA)
 
-    # 5. MANEJO DE ERRORES: en el punto 5 sumamos el reintento y el error estructurado
+    # 5. MANEJO DE ERRORES: en el puntito 5 sumamos el reintento y el error estructurado
     try:
         salida = Salida.model_validate_json(texto)
     except ValidationError as e:
