@@ -48,7 +48,7 @@ class Salida(BaseModel):
         return self
 
 
-# 2. PROMPT COMO PLANTILLA SEPARADA
+# 2. PROMPT 
 
 PROMPT = """Sos un asistente que extrae datos de facturas de compra para el Libro IVA Compras de ARCA.
 Respondé SOLO con un JSON con los campos: fecha (AAAA-MM-DD), tipo_comprobante (código ARCA de 3 dígitos: 001, 003, 006, 008, 011 o 013), punto_venta, numero, cuit_emisor (11 dígitos sin guiones), neto_gravado, iva, percepciones y total.
@@ -59,7 +59,7 @@ Texto de la factura:
 {texto_factura}"""
 
 
-# 3. LLAMADA AL MODELO (real): librería de OpenAI apuntando a la API de Groq
+# 3. LLAMADA AL MODELO
 
 MODELO = "openai/gpt-oss-20b"
 URL_GROQ = "https://api.groq.com/openai/v1"
@@ -91,10 +91,10 @@ def llamar_modelo(prompt: str) -> tuple[str, dict]:
     return texto, uso
 
 
-# 4. MEDICIÓN: precios del modelo en USD por 1M de tokens (se completan en el puntito 4)
-
-PRECIO_ENTRADA = 0.0
-PRECIO_SALIDA = 0.0
+# 4. MEDICIÓN: precios del modelo en USD por 1M de tokens
+# Fuente: https://console.groq.com/docs/models - verificado el 16/12/2026
+PRECIO_ENTRADA = 0.17
+PRECIO_SALIDA = 0.36
 
 
 def motor(entrada: Entrada) -> dict:
@@ -104,7 +104,7 @@ def motor(entrada: Entrada) -> dict:
     costo = (uso["tokens_entrada"] / 1_000_000 * PRECIO_ENTRADA
              + uso["tokens_salida"] / 1_000_000 * PRECIO_SALIDA)
 
-    # 5. MANEJO DE ERRORES: en el puntito 5 sumamos el reintento y el error estructurado
+    # 5. MANEJO DE ERRORES:
     try:
         salida = Salida.model_validate_json(texto)
     except ValidationError as e:
