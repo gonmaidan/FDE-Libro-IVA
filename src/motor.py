@@ -48,11 +48,13 @@ class Salida(BaseModel):
         return self
 
 
-# 2. PROMPT 
+# 2. PROMPT
 
 PROMPT = """Sos un asistente que extrae datos de facturas de compra para el Libro IVA Compras de ARCA.
 Respondé SOLO con un JSON con los campos: fecha (AAAA-MM-DD), tipo_comprobante (código ARCA de 3 dígitos: 001, 003, 006, 008, 011 o 013), punto_venta, numero, cuit_emisor (11 dígitos sin guiones), neto_gravado, iva, percepciones y total.
 Los importes van como números con punto decimal y sin separador de miles. Ejemplo: 121000.00
+Copiá los datos tal como aparecen en el documento: no completes ni corrijas números.
+Si el documento NO es una factura ni una nota de crédito (por ejemplo, un remito o un presupuesto), respondé solo: {{"es_factura": false, "motivo": "explicación breve"}}
 Cliente (receptor): CUIT {cuit_cliente}
 Período: {periodo}
 Texto de la factura:
@@ -104,7 +106,15 @@ def motor(entrada: Entrada) -> dict:
     costo = (uso["tokens_entrada"] / 1_000_000 * PRECIO_ENTRADA
              + uso["tokens_salida"] / 1_000_000 * PRECIO_SALIDA)
 
-    # 5. MANEJO DE ERRORES:
+    # 5. MANEJO DE ERRORES
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError:
+        datos = None
+    if isinstance(datos, dict) and datos.get("es_factura") is False:
+        return {"error": "no_es_factura", "motivo": datos.get("motivo", ""), "tokens": uso,
+                "costo_usd": costo, "latencia_ms": round(latencia_ms, 1)}
+
     try:
         salida = Salida.model_validate_json(texto)
     except ValidationError as e:
@@ -113,16 +123,53 @@ def motor(entrada: Entrada) -> dict:
             "costo_usd": costo, "latencia_ms": round(latencia_ms, 1)}
 
 
-# EJEMPLO DE USO
+# CASOS DE PRUEBA (datos inventados)
 
-FACTURA_EJEMPLO = """PAPELERA NORTE S.A. - CUIT 30-71234567-1 - IVA Responsable Inscripto
+FACTURAS = [
+    ("1. Factura A correcta", """PAPELERA DEL SUR S.A. - CUIT 30-71234567-1 - IVA Responsable Inscripto
 FACTURA A - Cod. 01 - Punto de Venta: 00003 - Comp. Nro: 00004521
 Fecha de Emisión: 05/11/2026
 Cliente: DISTRIBUIDORA DEL SUR S.A. - CUIT 30-54321098-2
 Importe Neto Gravado: $ 100.000,00
 IVA 21%: $ 21.000,00
-Importe Total: $ 121.000,00"""
+Importe Total: $ 121.000,00"""),
+
+    ("2. Factura A con percepción", """DISTRIBUIDORA AGRO SOURIGUES S.R.L. - CUIT 30-70999888-5 - IVA Responsable Inscripto
+FACTURA A - Cod. 01 - Punto de Venta: 00012 - Comp. Nro: 00078903
+Fecha de Emisión: 12/11/2026
+Cliente: DISTRIBUIDORA DEL SUR S.A. - CUIT 30-54321098-2
+Importe Neto Gravado: $ 250.000,00
+IVA 21%: $ 52.500,00
+Percepción IIBB Bs. As.: $ 7.500,00
+Importe Total: $ 310.000,00"""),
+
+    ("3. Factura A con IVA 10,5%", """SEMILLERA LA NARANJA S.A. - CUIT 30-68877665-4 - IVA Responsable Inscripto
+FACTURA A - Cod. 01 - Punto de Venta: 00007 - Comp. Nro: 00012045
+Fecha de Emisión: 18/11/2026
+Cliente: DISTRIBUIDORA DEL SUR S.A. - CUIT 30-54321098-2
+Importe Neto Gravado: $ 80.000,00
+IVA 10,5%: $ 8.400,00
+Importe Total: $ 88.400,00"""),
+
+    ("4. Remito (no es factura)", """FERRETERIA LA ESQUINA S.A. - CUIT 30-60011223-2 - IVA Responsable Inscripto
+REMITO R - Cod. 91 - Punto de Venta: 00005 - Nro: 00001523
+DOCUMENTO NO VÁLIDO COMO FACTURA
+Fecha: 28/11/2026
+Cliente: DISTRIBUIDORA DEL SUR S.A. - CUIT 30-54321098-2
+Detalle: 10 cajas de tornillos autoperforantes x 1000 - 5 sets de mechas de acero rápido"""),
+
+    ("5. CUIT incompleto y total que no coincide", """LIMPIEZA INTEGRAL S.R.L. - CUIT 30-7155544-9 - IVA Responsable Inscripto
+FACTURA A - Cod. 01 - Punto de Venta: 00002 - Comp. Nro: 00000654
+Fecha de Emisión: 25/11/2026
+Cliente: DISTRIBUIDORA DEL SUR S.A. - CUIT 30-54321098-2
+Importe Neto Gravado: $ 60.000,00
+IVA 21%: $ 12.600,00
+Percepción IVA: $ 1.800,00
+Importe Total: $ 76.000,00"""),
+]
 
 if __name__ == "__main__":
-    entrada = Entrada(texto_factura=FACTURA_EJEMPLO, cuit_cliente="30543210982", periodo="2026-11")
-    print(motor(entrada))
+    for nombre, texto in FACTURAS:
+        entrada = Entrada(texto_factura=texto, cuit_cliente="30543210982", periodo="2026-11")
+        print(f"\n{nombre}")
+        print(motor(entrada))
